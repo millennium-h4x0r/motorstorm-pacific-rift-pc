@@ -632,3 +632,33 @@ Play, Settings, Saves, Game files, Help, Quit.
   thread, PARAM.SFO title id, `ms2.psarc` magic; a pad-friendly folder
   picker), `ui_saves.cpp` (backups in `user/backups/<time>-<why>`, pruning,
   restore via a staging folder, start screen only).
+
+### The in-game menu after the PS3 home menu (2026-11-16)
+
+The first in-game menu was the start screen's six tabs in a window; quitting
+took PS, R1 three times and more. It is now a home-menu panel after RPCS3's
+overlay (themed as the Gran Turismo 6 PC launcher does): Resume, Settings,
+Quit game, with the settings as Left/Right rows. Folders, saves and the
+controller test stay on the start screen.
+
+- **Select+Start** opens and closes it at once, like Home (it took a half
+  second hold). Closing with a button still down (Cross on Resume, the chord)
+  keeps the game's neutral pad until every button is up: Start would pause
+  the game, Cross accelerate (`rsx_ui_frame`, `g_pad_ui_capture`).
+- **Own cursor, not ImGui nav.** ImGui's nav lost its place when full screen
+  changed the window's size, and Triangle is its gamepad "input" key, which
+  activates the item under the cursor: Triangle pressed Resume while it
+  opened the quit dialog. The menu's lists keep their own row index; the menu
+  also owns Triangle (`SetKeyOwner`), which keeps nav from using it on the
+  start screen. A focus asked for from inside a list (choosing a page) now
+  takes effect on the next frame: the rows after it in the same frame took
+  it and vanished.
+- **Pads under `--play`.** ImGui lists pads again only on a "controller added"
+  event, and cellPad drained every joystick/controller event from SDL's queue
+  on the game's thread, so with no start screen the menu saw no pad at all.
+  rsx_ui now lists pads again once SDL's controller support is up, and
+  cellPad leaves controller button events in the queue for the window, which
+  hands them to ImGui as they happen (a tap shorter than a loading hitch is
+  not lost to ImGui's once-a-frame poll). With no window reading them, cellPad
+  drops them once more than 64 are queued.
+- `rsx_ui_menu_opens()` counts openings, so each opening starts on Resume.

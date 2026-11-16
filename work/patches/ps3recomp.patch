@@ -2774,7 +2774,7 @@ index 9ef5a4e0..00000000
 -    return 0;
 -}
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93de..3bc65c21 100644
+index afdd93de..b320e684 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -109,6 +109,11 @@ static SDL_JoystickGUID    s_sdl_last_guid[PAD_MAX_HOST_PORTS];
@@ -2789,7 +2789,37 @@ index afdd93de..3bc65c21 100644
  #endif
  
  /* A port with no device behind it: nothing pressed and both sticks CENTRED.
-@@ -646,6 +651,7 @@ static void pad_init_backend(void)
+@@ -540,12 +545,23 @@ static void pad_sdl_hotplug(int force)
+     SDL_Event ev[32];
+     int got;
+     /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
+-     * joystick and game controller event, which only this file uses. */
+-    while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
+-        for (int i = 0; i < got; i++)
+-            if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
+-                ev[i].type == SDL_CONTROLLERDEVICEADDED || ev[i].type == SDL_CONTROLLERDEVICEREMOVED)
+-                changed = 1;
++     * joystick and game controller event, which this file polls for, but
++     * the controller's button presses: those stay for the window's event loop,
++     * where the port's menu reads them (rsx_ui.cpp: a tap shorter than a
++     * frame is not lost to its once-a-frame poll). With no window reading
++     * them they are dropped here once they pile up. */
++    static const Uint32 k_ranges[2][2] = {
++        { SDL_JOYAXISMOTION, SDL_CONTROLLERBUTTONDOWN - 1 },
++        { SDL_CONTROLLERBUTTONUP + 1, SDL_JOYAXISMOTION + 0xFF },
++    };
++    for (int r = 0; r < 2; r++)
++        while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, k_ranges[r][0], k_ranges[r][1])) > 0)
++            for (int i = 0; i < got; i++)
++                if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
++                    ev[i].type == SDL_CONTROLLERDEVICEADDED || ev[i].type == SDL_CONTROLLERDEVICEREMOVED)
++                    changed = 1;
++    if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONUP) > 64)
++        SDL_FlushEvents(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONUP);
+     for (int p = 0; p < PAD_MAX_HOST_PORTS; p++)
+         if (s_sdl_controllers[p] && !SDL_GameControllerGetAttached(s_sdl_controllers[p])) {
+             pad_sdl_close(p, 1);
+@@ -646,6 +662,7 @@ static void pad_init_backend(void)
              SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
          }
          s_sdl_inited = 1;
@@ -2797,7 +2827,7 @@ index afdd93de..3bc65c21 100644
      }
      memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
      for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) s_sdl_ids[p] = -1;
-@@ -786,6 +792,9 @@ void cellPad_poll(void)
+@@ -786,6 +803,9 @@ void cellPad_poll(void)
   * were fixed.) These used to be redeclared here with a 64-bit address
   * parameter, which conflicts with the header now that it is included. */
  
@@ -2807,7 +2837,7 @@ index afdd93de..3bc65c21 100644
  s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
  {
      { static int _once = 0;
-@@ -1092,6 +1101,17 @@ skip_inject: ;
+@@ -1092,6 +1112,17 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
      }
@@ -9570,10 +9600,10 @@ index 4aa4a176..54333fcd 100644
      }
 diff --git a/libs/video/rsx_ui.cpp b/libs/video/rsx_ui.cpp
 new file mode 100644
-index 00000000..017f0a06
+index 00000000..5825f426
 --- /dev/null
 +++ b/libs/video/rsx_ui.cpp
-@@ -0,0 +1,846 @@
+@@ -0,0 +1,892 @@
 +/*
 + * ps3recomp - a user interface over the game's window (Dear ImGui, Vulkan).
 + * See rsx_ui.h for the threads, rsx_ui_vk.h for the backend's side.
@@ -9670,7 +9700,8 @@ index 00000000..017f0a06
 +
 +    std::chrono::steady_clock::time_point last{};
 +    double dt = 0.0;
-+    double hold = 0.0;                /* Select+Start held, seconds */
++    bool home_was = false, chord_was = false;   /* Home, Select+Start: down last frame */
++    bool gc_seen = false;             /* SDL's controller support was up last frame */
 +    ImFont* title_font = nullptr;
 +};
 +/* On the heap and never freed: exit() runs from a guest thread while the rsx
@@ -9914,6 +9945,34 @@ index 00000000..017f0a06
 +    g_pad_ui_capture = 0;
 +}
 +
++/* A pad button pressed or released, queued for ImGui as it happens. Its SDL
++ * backend only polls the pads once a frame, and a quick tap that falls
++ * between two frames -- the game's loading hitches stretch one past 100 ms --
++ * was lost: the menu missed presses. ImGui plays the queue back a change a
++ * frame, so the tap is seen; the backend's poll that follows adds nothing new
++ * (a state equal to the last queued one is dropped). */
++void pad_button_event(const SDL_Event* e)
++{
++    if (e->type != SDL_CONTROLLERBUTTONDOWN && e->type != SDL_CONTROLLERBUTTONUP) return;
++    ImGuiKey k = ImGuiKey_None;
++    switch (e->cbutton.button) {
++    case SDL_CONTROLLER_BUTTON_A:             k = ImGuiKey_GamepadFaceDown; break;
++    case SDL_CONTROLLER_BUTTON_B:             k = ImGuiKey_GamepadFaceRight; break;
++    case SDL_CONTROLLER_BUTTON_X:             k = ImGuiKey_GamepadFaceLeft; break;
++    case SDL_CONTROLLER_BUTTON_Y:             k = ImGuiKey_GamepadFaceUp; break;
++    case SDL_CONTROLLER_BUTTON_BACK:          k = ImGuiKey_GamepadBack; break;
++    case SDL_CONTROLLER_BUTTON_START:         k = ImGuiKey_GamepadStart; break;
++    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  k = ImGuiKey_GamepadL1; break;
++    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: k = ImGuiKey_GamepadR1; break;
++    case SDL_CONTROLLER_BUTTON_DPAD_UP:       k = ImGuiKey_GamepadDpadUp; break;
++    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:     k = ImGuiKey_GamepadDpadDown; break;
++    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:     k = ImGuiKey_GamepadDpadLeft; break;
++    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:    k = ImGuiKey_GamepadDpadRight; break;
++    default: return;
++    }
++    ImGui::GetIO().AddKeyEvent(k, e->type == SDL_CONTROLLERBUTTONDOWN);
++}
++
 +/* Whether anything is up to draw. */
 +bool shown() { return U.visible || U.menu || U.modal; }
 +
@@ -10018,12 +10077,19 @@ index 00000000..017f0a06
 +
 +int rsx_ui_menu_open(void) { return U.menu.load(); }
 +
++static std::atomic<unsigned> g_menu_opens{0};
++unsigned rsx_ui_menu_opens(void) { return g_menu_opens.load(); }
++
 +void rsx_ui_set_menu_open(int open)
 +{
-+    if (open && !U.menu) U.clear_input = true;
++    if (open && !U.menu) { U.clear_input = true; g_menu_opens++; }
 +    if ((open ? 1 : 0) != U.menu) fprintf(stderr, "[ui] menu %s\n", open ? "opened" : "closed");
 +    U.menu = open ? 1 : 0;
-+    g_pad_ui_capture = open ? 1 : 0;
++    /* Closing, the game keeps its neutral pad until every button is up
++     * (rsx_ui_frame): the press that closed the menu (Cross on Resume,
++     * Select+Start) would otherwise reach it -- Start pauses, Cross
++     * accelerates. */
++    if (open) g_pad_ui_capture = 1;
 +}
 +
 +void rsx_ui_set_visible(int visible)
@@ -10131,6 +10197,7 @@ index 00000000..017f0a06
 +    /* A screen that owns the window (the start screen) takes every event:
 +     * Escape would otherwise quit the game. */
 +    if (U.modal) {
++        pad_button_event(e);
 +        if (sym != SDLK_F1) ImGui_ImplSDL2_ProcessEvent(e);
 +        return 1;
 +    }
@@ -10150,6 +10217,7 @@ index 00000000..017f0a06
 +    /* Hidden, nothing reads the events: queued, they would replay into the
 +     * menu the next time it opens. */
 +    if (!shown()) return 0;
++    pad_button_event(e);
 +    ImGui_ImplSDL2_ProcessEvent(e);
 +    return U.menu ? 1 : 0;
 +}
@@ -10164,15 +10232,14 @@ index 00000000..017f0a06
 +    reap_locked();
 +    if (!U.ok || !U.imgui_vk) return;
 +
-+    /* Select+Start held half a second opens or closes the menu. */
++    /* Home or Select+Start opens or closes the menu. */
 +    /* Under SDL's joystick lock: cellPad opens and polls the same pads from
 +     * the game's threads, and the device list behind SDL_NumJoysticks is
 +     * rebuilt on each call (two threads at once corrupted the heap). */
-+    /* The Home button (PS, Xbox, Guide) opens or closes it at once. */
 +    if (!U.modal) { SDL_GameController* gc = nullptr;
 +      SDL_LockJoysticks();
 +      /* Any connected pad, not only the first SDL lists. */
-+      bool both = false, home = false;
++      bool both = false, home = false, any = false;
 +      for (int i = 0; i < SDL_NumJoysticks(); i++) {
 +          if (!SDL_IsGameController(i)) continue;
 +          gc = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
@@ -10180,16 +10247,15 @@ index 00000000..017f0a06
 +          both = both || (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK) &&
 +                          SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START));
 +          home = home || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE);
++          for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && !any; b++)
++              any = SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)b) != 0;
 +      }
 +      SDL_UnlockJoysticks();
-+      static bool home_was = false;
-+      if (home && !home_was) rsx_ui_set_menu_open(!U.menu);
-+      home_was = home;
-+      if (both) {
-+          const double before = U.hold;
-+          U.hold += U.dt;
-+          if (before < 0.5 && U.hold >= 0.5) rsx_ui_set_menu_open(!U.menu);
-+      } else U.hold = 0.0; }
++      /* Home, or Select+Start pressed together, opens or closes it at once. */
++      const bool toggle = (home && !U.home_was) || (both && !U.chord_was);
++      U.home_was = home; U.chord_was = both;
++      if (toggle) rsx_ui_set_menu_open(!U.menu);
++      if (!U.menu && !any) g_pad_ui_capture = 0; }
 +
 +    if (!U.draw || !shown()) { free_snap(); return; }
 +    if (U.clear_input.exchange(false)) {
@@ -10197,7 +10263,17 @@ index 00000000..017f0a06
 +        io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
 +    }
 +    ImGui_ImplVulkan_NewFrame();
++    /* ImGui lists the pads again only when SDL reports one added. When the
++     * game's cellPadInit starts SDL's controller support (on its own thread,
++     * no start screen before it) that report does not reach the window, and
++     * the menu ignored every pad: list them again once it is up. Under SDL's
++     * joystick lock, as the chord above: the game's threads poll the pads. */
++    SDL_LockJoysticks();
++    { const bool gc = SDL_WasInit(SDL_INIT_GAMECONTROLLER) != 0;
++      if (gc && !U.gc_seen) ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_AutoAll);
++      U.gc_seen = gc; }
 +    ImGui_ImplSDL2_NewFrame();
++    SDL_UnlockJoysticks();
 +    /* 20 px text on a 1080-line window, in proportion elsewhere. */
 +    { ImGuiIO& io = ImGui::GetIO();
 +      float sc = io.DisplaySize.y > 0 ? io.DisplaySize.y / 1080.0f * 20.0f / RSX_UI_FONT_PX : 0.55f;
@@ -10266,7 +10342,7 @@ index 00000000..017f0a06
 +          const char* a = getenv("PS3RECOMP_UI_SHOT_AFTER");
 +          if (a && *a) U.shot.after = atol(a);
 +      } }
-+    fprintf(stderr, "[ui] started: F1 (or Home, or Select+Start held) opens the menu, F10 the FPS counter\n");
++    fprintf(stderr, "[ui] started: F1, Home or Select+Start opens the menu, F10 the FPS counter\n");
 +    return 0;
 +}
 +
@@ -10422,10 +10498,10 @@ index 00000000..017f0a06
 +} /* extern "C" */
 diff --git a/libs/video/rsx_ui.h b/libs/video/rsx_ui.h
 new file mode 100644
-index 00000000..447afa5e
+index 00000000..07ee59b4
 --- /dev/null
 +++ b/libs/video/rsx_ui.h
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,93 @@
 +/*
 + * ps3recomp - a user interface over the game's window (Dear ImGui, Vulkan)
 + *
@@ -10467,6 +10543,9 @@ index 00000000..447afa5e
 + * closing it. */
 +int  rsx_ui_menu_open(void);
 +void rsx_ui_set_menu_open(int open);
++/* How many times the menu has opened: a menu that changes on each opening
++ * (back to its first page) sees a new count. */
++unsigned rsx_ui_menu_opens(void);
 +
 +/* Whether anything is drawn at all (the menu, the start screen, the FPS
 + * counter): the present skips the UI pass when not. */
@@ -10570,10 +10649,10 @@ index 00000000..c8641315
 +#endif
 diff --git a/libs/video/rsx_ui_metal.mm b/libs/video/rsx_ui_metal.mm
 new file mode 100644
-index 00000000..8b0025f5
+index 00000000..ca99113e
 --- /dev/null
 +++ b/libs/video/rsx_ui_metal.mm
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,448 @@
 +/*
 + * ps3recomp - a user interface over the game's window (Dear ImGui, Metal).
 + *
@@ -10646,7 +10725,7 @@ index 00000000..8b0025f5
 +
 +    std::chrono::steady_clock::time_point last{};
 +    double dt = 0.0;
-+    double hold = 0.0;                /* Select+Start held, seconds */
++    bool home_was = false, chord_was = false;   /* Home, Select+Start: down last frame */
 +    ImFont* title_font = nullptr;
 +};
 +/* On the heap and never freed: exit() runs from a guest thread while the main
@@ -10755,12 +10834,19 @@ index 00000000..8b0025f5
 +
 +int rsx_ui_menu_open(void) { return U.menu.load(); }
 +
++static std::atomic<unsigned> g_menu_opens{0};
++unsigned rsx_ui_menu_opens(void) { return g_menu_opens.load(); }
++
 +void rsx_ui_set_menu_open(int open)
 +{
-+    if (open && !U.menu) U.clear_input = true;
++    if (open && !U.menu) { U.clear_input = true; g_menu_opens++; }
 +    if ((open ? 1 : 0) != U.menu) fprintf(stderr, "[ui] menu %s\n", open ? "opened" : "closed");
 +    U.menu = open ? 1 : 0;
-+    g_pad_ui_capture = open ? 1 : 0;
++    /* Closing, the game keeps its neutral pad until every button is up
++     * (rsx_ui_frame): the press that closed the menu (Cross on Resume,
++     * Select+Start) would otherwise reach it -- Start pauses, Cross
++     * accelerates. */
++    if (open) g_pad_ui_capture = 1;
 +}
 +
 +void rsx_ui_set_visible(int visible)
@@ -10858,7 +10944,7 @@ index 00000000..8b0025f5
 +          const char* a = getenv("PS3RECOMP_UI_SHOT_AFTER");
 +          if (a && *a) U.shot.after = atol(a);
 +      } }
-+    fprintf(stderr, "[ui] started: F1 (or Home, or Select+Start held) opens the menu, F10 the FPS counter\n");
++    fprintf(stderr, "[ui] started: F1, Home or Select+Start opens the menu, F10 the FPS counter\n");
 +    return 0;
 +}
 +
@@ -10934,15 +11020,14 @@ index 00000000..8b0025f5
 +    U.last = now;
 +    U.fullscreen = ([U.window styleMask] & NSWindowStyleMaskFullScreen) ? 1 : 0;
 +
-+    /* Select+Start held half a second opens or closes the menu. Under SDL's
++    /* Home or Select+Start opens or closes the menu. Under SDL's
 +     * joystick lock: cellPad opens and polls the same pads from the game's
 +     * threads. */
 +    if (!U.modal && g_pad_sdl_ready) {
 +        SDL_GameController* gc = nullptr;
 +        SDL_LockJoysticks();
-+        /* Any connected pad, not only the first SDL lists. The Home button
-+         * (PS, Xbox, Guide) opens or closes it at once (as rsx_ui.cpp). */
-+        bool both = false, home = false;
++        /* Any connected pad, not only the first SDL lists. */
++        bool both = false, home = false, any = false;
 +        for (int i = 0; i < SDL_NumJoysticks(); i++) {
 +            if (!SDL_IsGameController(i)) continue;
 +            gc = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
@@ -10950,16 +11035,17 @@ index 00000000..8b0025f5
 +            both = both || (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK) &&
 +                            SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START));
 +            home = home || SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_GUIDE);
++            for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && !any; b++)
++                any = SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)b) != 0;
 +        }
 +        SDL_UnlockJoysticks();
-+        static bool home_was = false;
-+        if (home && !home_was) rsx_ui_set_menu_open(!U.menu);
-+        home_was = home;
-+        if (both) {
-+            const double before = U.hold;
-+            U.hold += U.dt;
-+            if (before < 0.5 && U.hold >= 0.5) rsx_ui_set_menu_open(!U.menu);
-+        } else U.hold = 0.0;
++        /* Home, or Select+Start pressed together, opens or closes it at once. */
++        const bool toggle = (home && !U.home_was) || (both && !U.chord_was);
++        U.home_was = home; U.chord_was = both;
++        if (toggle) rsx_ui_set_menu_open(!U.menu);
++        if (!U.menu && !any) g_pad_ui_capture = 0;
++    } else if (!U.menu) {
++        g_pad_ui_capture = 0;
 +    }
 +
 +    const bool want_shot = U.shot.path && U.shot.state == 0;

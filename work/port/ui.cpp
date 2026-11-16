@@ -3,8 +3,9 @@
  *
  *   the start screen     before the game boots, over the disc's PIC1.PNG:
  *                        Play, Settings, Saves, Game files, Help, Quit
- *   F1, Home, or Select+Start held half a second   the in-game menu (Escape or
- *                        Circle/B closes it; it also quits the game)
+ *   F1, PS/Home, or Select+Start   the in-game menu, after the PS3's home
+ *                        menu (RPCS3's, as the Gran Turismo 6 PC launcher
+ *                        themes it): Resume, Settings, Quit game
  *   F10                  the performance HUD: detailed, compact, off
  *   F11, or Alt+Enter    full screen and back (the backend)
  *
@@ -18,7 +19,7 @@
  * is written to user/settings.ini at once (settings.h). What only takes effect
  * at start (resolution, frame rate, shape, camera shake, folders) is applied by
  * starting the process again: Play does that by itself on the start screen;
- * in game the page offers Restart now. */
+ * in game the settings offer Restart now. */
 #include "settings.h"
 #include "ui.h"
 #include "ui_internal.h"
@@ -26,12 +27,14 @@
 #ifdef PS3RECOMP_UI
 
 #include "imgui.h"
+#include "imgui_internal.h"   /* SetKeyOwner: Triangle is the menus', not nav's */
 #include "rsx_ui.h"
 
 #include <SDL2/SDL.h>
 
 #include <atomic>
 #include <cfloat>
+#include <cmath>
 #include <initializer_list>
 #include <chrono>
 #include <cstdio>
@@ -180,7 +183,7 @@ void heading(const char* t)
  * four face buttons in the PlayStation colours on a dark disc, L1/R1 and
  * Start/Select as labelled pills, the PS button, the D-pad. */
 enum PadIcon { ICON_CROSS, ICON_CIRCLE, ICON_SQUARE, ICON_TRIANGLE, ICON_L1, ICON_R1, ICON_L1R1,
-               ICON_START, ICON_SELECT, ICON_PS, ICON_DPAD };
+               ICON_START, ICON_SELECT, ICON_SELECT_START, ICON_PS, ICON_DPAD };
 
 /* Draws the icon with its top-left at `p`, `h` tall; returns its width. */
 float icon_draw(ImDrawList* dl, ImVec2 p, float h, PadIcon k)
@@ -243,6 +246,14 @@ float icon_draw(ImDrawList* dl, ImVec2 p, float h, PadIcon k)
         const float cx = p.x + w * 0.5f;
         dl->AddRectFilled(ImVec2(cx - h * 0.26f, c.y - h * 0.09f), ImVec2(cx + h * 0.26f, c.y + h * 0.09f), white, h * 0.05f);
         return w; }
+    case ICON_SELECT_START: {
+        const float w = icon_draw(dl, p, h, ICON_SELECT);
+        const ImU32 plus = IM_COL32(205, 198, 188, 255);
+        const float px = p.x + w + h * 0.32f, a = h * 0.17f;
+        dl->AddLine(ImVec2(px - a, c.y), ImVec2(px + a, c.y), plus, th);
+        dl->AddLine(ImVec2(px, c.y - a), ImVec2(px, c.y + a), plus, th);
+        const float w2 = icon_draw(dl, ImVec2(p.x + w + h * 0.64f, p.y), h, ICON_START);
+        return w + h * 0.64f + w2; }
     case ICON_PS: {
         face();
         ImFont* f = ImGui::GetFont();
@@ -380,25 +391,10 @@ void restart_now(const char* extra)
 #endif
 }
 
-/* In game: start again straight into the game (no start screen). */
-void restart_button()
-{
-    const std::string note = restart_note(*port_settings_get());
-    if (note.empty() || g_start) return;
-    ImGui::Spacing();
-    coloured(ImVec4(1.0f, 0.80f, 0.40f, 1.0f), ("Changed, applies after a restart: " + note + ".").c_str());
-    if (ImGui::Button("Restart now")) {
-        if (port_settings_get()->backup_on_play) pui::backup_saves("restart");
-        restart_now("PS3_SKIP_START=1");
-    }
-    ImGui::SameLine();
-    hint("Race progress since the last save is lost.");
-}
-
 /* A note under a row that changes only at start. */
 void at_start_hint(bool changed)
 {
-    if (changed) hint(g_start ? "Applies when you press Play." : "Takes effect after a restart.");
+    if (changed) hint("Applies when you press Play.");
 }
 
 void set_fps_counter(int mode)
@@ -462,19 +458,6 @@ void page_display(port_settings& s)
     }
     hint("Upscaling sharpens the game's frame up to a window larger than it; it applies at once.");
 
-    if (!g_start) {
-        heading("Now");
-        const ImGuiIO& io = ImGui::GetIO();
-        unsigned iw = 0, ih = 0, ow = 0, oh = 0;
-        const int on = rsx_backend_upscaler_state(&iw, &ih, &ow, &oh);
-        ImGui::Text("Window: %.0f x %.0f", io.DisplaySize.x * io.DisplayFramebufferScale.x,
-                    io.DisplaySize.y * io.DisplayFramebufferScale.y);
-        ImGui::Text("Game frame: %u x %u (%dx)", iw, ih, g_boot_scale);
-        if (on) ImGui::Text(PORT_UPSCALER_NAME ": %u x %u -> %u x %u", iw, ih, ow, oh);
-        else if (s.upscaler) hint(PORT_UPSCALER_NAME " is idle: the window is not larger than the game frame.");
-        else ImGui::TextUnformatted(g_boot.stretch ? "Stretched to the window" : "Fitted to the window, shape kept");
-    }
-    restart_button();
 }
 
 void page_gameplay(port_settings& s)
@@ -507,18 +490,14 @@ void page_gameplay(port_settings& s)
     static const char* const k_hud[] = { "Off", "Detailed", "Compact" };
     int h = s.fps_counter;
     if (ImGui::Combo("HUD  (F10)", &h, k_hud, 3)) set_fps_counter(h);
-    if (!g_start) {
-        ImGui::Text("Now: %.1f fps, %u draws in the last frame", g_fps, rsx_backend_guest_draws());
-    }
 
     heading("Start screen");
     bool sk = s.skip_start != 0;
     pin_begin(PORT_PIN_SKIP_START);
     if (ImGui::Checkbox("Skip the start screen, boot straight into the game", &sk)) { s.skip_start = sk; save(); }
     pin_end(PORT_PIN_SKIP_START);
-    hint("F1 (or Home on a pad) still opens these settings in game. To get the start screen "
-         "back, untick this there.");
-    restart_button();
+    hint("To get the start screen back, set it to Show in the in-game menu's settings "
+         "(F1, PS or Select+Start).");
 }
 
 void page_controller()
@@ -576,7 +555,7 @@ void page_controller()
 void pad_row(PadIcon k, const char* what)
 {
     icon_inline(k);
-    ImGui::SameLine(ImGui::GetFontSize() * 4.2f);
+    ImGui::SameLine(ImGui::GetFontSize() * 5.4f);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(what);
 }
@@ -584,13 +563,15 @@ void pad_row(PadIcon k, const char* what)
 void page_keys()
 {
     heading("Controller (in the menus)");
-    pad_row(ICON_PS, "Open or close the menu in game (or Select+Start held)");
-    pad_row(ICON_DPAD, "Move (the left stick too)");
+    pad_row(ICON_PS, "Open or close the menu in game");
+    pad_row(ICON_SELECT_START, "The same, pressed together");
+    pad_row(ICON_DPAD, "Move; Left/Right change a setting in game");
     pad_row(ICON_CROSS, "Select, open a list, tick a box");
-    pad_row(ICON_CIRCLE, "Back; close a list, a dialog or the menu");
-    pad_row(ICON_L1R1, "Previous / next tab");
-    pad_row(ICON_TRIANGLE, "Quit the game (in game)");
-    hint("In a race the pad is the game's own; the menu gives it a neutral pad while it is open.");
+    pad_row(ICON_CIRCLE, "Back; in game, resume");
+    pad_row(ICON_TRIANGLE, "Quit game (the in-game menu)");
+    pad_row(ICON_L1R1, "Previous / next tab (the start screen's settings)");
+    hint("In a race the pad is the game's own; while the menu is open the game sees a pad with "
+         "nothing pressed.");
     heading("Keyboard");
     ImGui::TextUnformatted("F1          the menu in game");
     ImGui::TextUnformatted("F10         the performance HUD: detailed, compact, off");
@@ -599,8 +580,6 @@ void page_keys()
     ImGui::TextUnformatted("Escape      with no menu open, quit the game");
 }
 
-/* ---- the in-game menu ---------------------------------------------------- */
-
 /* A page body that scrolls when the window is short. */
 void begin_body(float bottom_reserve)
 {
@@ -608,99 +587,41 @@ void begin_body(float bottom_reserve)
                       ImGuiWindowFlags_NavFlattened);
 }
 
-void draw_menu()
-{
-    port_settings& s = *port_settings_get();
-    ImGuiIO& io = ImGui::GetIO();
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
-    const float fs = ImGui::GetFontSize();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(fs * 40.0f, io.DisplaySize.x * 0.94f),
-                                    std::min(fs * 33.0f, io.DisplaySize.y * 0.94f)), ImGuiCond_Always);
-    ImGui::Begin("MotorStorm: Pacific Rift  ·  Settings", nullptr,
-                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    if (ImGui::BeginTabBar("pages")) {
-        /* Each tab's body scrolls on its own; the bar and the footer stay. */
-        ImGui::PushID("ingame");
-        static TabNav tn;
-        tn.begin(6);
-        const float body = fs * 4.6f;
-        if (ImGui::BeginTabItem("Display", nullptr, tn.flags(0))) { tn.seen(0); begin_body(body); page_display(s); ImGui::EndChild(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Gameplay", nullptr, tn.flags(1))) { tn.seen(1); begin_body(body); page_gameplay(s); ImGui::EndChild(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Controller", nullptr, tn.flags(2))) { tn.seen(2); begin_body(body); page_controller(); ImGui::EndChild(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Saves", nullptr, tn.flags(3))) { tn.seen(3); begin_body(body); pui::page_saves(s); ImGui::EndChild(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Game files", nullptr, tn.flags(4))) { tn.seen(4); begin_body(body); pui::page_game(s); ImGui::EndChild(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Keys", nullptr, tn.flags(5))) { tn.seen(5); begin_body(body); page_keys(); ImGui::EndChild(); ImGui::EndTabItem(); }
-        ImGui::PopID();
-        ImGui::EndTabBar();
-    }
-    ImGui::Separator();
-    const bool no_popup = !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    if (ImGui::Button("Quit game") || (no_popup && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))
-        ImGui::OpenPopup("Quit the game?");
-    ImGui::SameLine(0, fs * 0.3f);
-    icon_inline(ICON_TRIANGLE);
-    ImGui::SameLine();
-    hint("Settings are saved at once.");
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - fs * 7.2f);
-    if (ImGui::Button("Close")) rsx_ui_set_menu_open(0);
-    ImGui::SameLine(0, fs * 0.3f);
-    icon_inline(ICON_CIRCLE);
-    /* The pad's controls, under the buttons. */
-    { const float h = ImGui::GetFrameHeight() * 0.8f;
-      const ImVec2 p = ImGui::GetCursorScreenPos();
-      hint_bar(ImGui::GetWindowDrawList(), p, h,
-               { { ICON_DPAD, "Move" }, { ICON_CROSS, "Select" }, { ICON_CIRCLE, "Close" },
-                 { ICON_L1R1, "Tabs" }, { ICON_PS, "Menu" } });
-      ImGui::Dummy(ImVec2(1, h)); }
-    /* Quit as the PS3's own Quit Game does: the game is asked to exit and
-     * gets a moment to finish, never in the middle of writing a save
-     * (ps3_host_quit, cellSysutil.c). */
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("Quit the game?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        static bool quitting = false;
-        if (!quitting) {
-            ImGui::TextUnformatted("Race progress since the game last saved is lost.");
-            if (ImGui::Button("Quit", ImVec2(fs * 6.0f, 0))) {
-                quitting = true;
-                ps3_host_quit("Quit game in the menu");
-            }
-            ImGui::SameLine(0, fs * 1.2f);
-            const bool cancel = ImGui::Button("Cancel", ImVec2(fs * 6.0f, 0));
-            ImGui::SetItemDefaultFocus();   /* Cancel: a stray Cross does not quit */
-            if (cancel || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
-                ImGui::CloseCurrentPopup();
-            ImGui::SameLine(0, fs * 0.3f);
-            icon_inline(ICON_CIRCLE);
-        } else {
-            ImGui::TextUnformatted("Quitting...");
-        }
-        ImGui::EndPopup();
-    }
-    /* Circle/B closes the menu from a pad, as Escape does from the keyboard,
-     * unless it is closing a list or a dialog first. */
-    else if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !ImGui::IsAnyItemActive() &&
-             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-        rsx_ui_set_menu_open(0);
-    }
-    ImGui::End();
-}
-
 /* ---- the start screen ---------------------------------------------------- */
 
 enum StartPage { PAGE_MAIN, PAGE_SETTINGS, PAGE_SAVES, PAGE_GAME, PAGE_HELP };
 StartPage g_page = PAGE_MAIN;
 bool g_page_focus = true;      /* focus the page's first item on its first frame */
+int g_focus_frame = -1;        /* the frame that asked: the rest of that frame's list must not take it */
+
+/* Focus the first item of the list drawn from the next frame on. Asked from
+ * a list's item, the items after it in the same frame would take it, and
+ * those are gone on the next frame (the page changed): nothing kept the
+ * focus and the pad's first press went astray. */
+void request_focus() { g_page_focus = true; g_focus_frame = ImGui::GetFrameCount(); }
+bool take_focus()
+{
+    if (!g_page_focus || g_focus_frame == ImGui::GetFrameCount()) return false;
+    g_page_focus = false;
+    return true;
+}
 std::string g_play_note;       /* why Play did not start, for a line under the menu */
 
-void go_page(StartPage p) { g_page = p; g_page_focus = true; }
+void go_page(StartPage p) { g_page = p; request_focus(); }
 
-/* One line of the menu: big text, an optional line under it, a bar beside
- * the one under the pointer or the pad. From the Apocalypse port's ui.cpp. */
+/* The highlight of the row under the pad or the pointer: a bar at its left
+ * and a glow fading to the right that pulses slowly, as a console menu's. */
+void highlight(ImDrawList* dl, ImVec2 a, ImVec2 b)
+{
+    const float fs = ImGui::GetFontSize();
+    const float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 3.0f);
+    const ImU32 glow = IM_COL32(255, 158, 51, (int)(48 + 34 * pulse)), clear = IM_COL32(255, 158, 51, 0);
+    dl->AddRectFilledMultiColor(a, b, glow, clear, clear, glow);
+    dl->AddRectFilled(a, ImVec2(a.x + fs * 0.22f, b.y), k_accent);
+}
+
+/* One line of the menu: big text, an optional line under it, highlighted
+ * under the pointer or the pad. From the Apocalypse port's ui.cpp. */
 bool menu_item(const char* id, const char* label, const char* sub, bool enabled = true)
 {
     const float fs = ImGui::GetFontSize();
@@ -708,11 +629,11 @@ bool menu_item(const char* id, const char* label, const char* sub, bool enabled 
     const float big = fs * 1.75f;
     const float h = big * 1.25f + (sub ? fs * 1.35f : 0.0f);
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    if (g_page_focus) { ImGui::SetKeyboardFocusHere(); g_page_focus = false; }
+    if (take_focus()) ImGui::SetKeyboardFocusHere();
     const bool pressed = ImGui::Selectable(id, false, 0, ImVec2(ImGui::GetContentRegionAvail().x, h));
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (hot) dl->AddRectFilled(p, ImVec2(p.x + fs * 0.22f, p.y + h - fs * 0.25f), k_accent);
+    if (hot) highlight(dl, p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y + h - fs * 0.25f));
     const ImU32 main_col = !enabled ? IM_COL32(150, 140, 130, 170)
                          : hot ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 210, 196, 215);
     dl->AddText(tf, big, ImVec2(p.x + fs * 0.85f, p.y), main_col, label);
@@ -875,13 +796,13 @@ void draw_start()
         }
         ImGui::EndChild();
         ImGui::Separator();
-        if (g_page_focus) { ImGui::SetKeyboardFocusHere(); g_page_focus = false; }
+        if (take_focus()) ImGui::SetKeyboardFocusHere();
         if (ImGui::Button("BACK", ImVec2(fs * 7.0f, fs * 1.8f))) go_page(PAGE_MAIN);
         ImGui::SameLine(0, fs * 0.3f);
         icon_inline(ICON_CIRCLE);
         ImGui::SameLine();
         const std::string note = restart_note(s);
-        hint(note.empty() ? "Saved at once. F1 (or Home on a pad) opens the settings in game."
+        hint(note.empty() ? "Saved at once. In game: F1, PS or Select+Start for the menu."
                           : ("Play starts the game with the new " + note + ".").c_str());
     }
     ImGui::End();
@@ -911,6 +832,330 @@ void draw_start()
         go = true;
     }
     if (go) play();
+}
+
+/* ---- the in-game menu -----------------------------------------------------
+ * After the PS3's home menu as RPCS3 draws it, and as the Gran Turismo 6 PC
+ * launcher themes it: the race dimmed behind, a panel sliding in from the
+ * left with a short list -- Resume, Settings, Quit game. Quitting is three
+ * presses: PS, Triangle, Cross. The settings are the ones worth changing in
+ * a race, each a row that Left/Right (or Cross) changes; folders, saves and
+ * the controller test stay on the start screen.
+ *
+ * The lists keep their own cursor rather than ImGui's keyboard/gamepad nav:
+ * nav lost its place when the window went full screen, and Triangle (its
+ * "input" key) pressed the row under it. Up/Down move, Cross picks, Circle
+ * goes back; the pointer hovers and clicks as well. */
+
+enum MenuLevel { MENU_MAIN, MENU_SETTINGS };
+MenuLevel g_level = MENU_MAIN;
+int g_sel = 0;                  /* the highlighted row of the list shown */
+int g_rows = 1;                 /* rows the list had last frame */
+bool g_confirm = false;         /* "Quit the game?" is up */
+int g_confirm_frame = 0;        /* the frame it came up on: that press is not its answer */
+bool g_quitting = false;
+double g_open_t = 0.0;          /* when the menu opened, for the slide-in */
+
+/* This frame's presses for the list (none while the dialog is up). */
+struct ListKeys { bool ok, left, right; } g_keys;
+int g_row = 0;                  /* the row being drawn */
+
+bool pressed_any(std::initializer_list<ImGuiKey> ks, bool repeat)
+{
+    for (ImGuiKey k : ks) if (ImGui::IsKeyPressed(k, repeat)) return true;
+    return false;
+}
+
+float ease_out(float t)
+{
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    const float u = 1.0f - t;
+    return 1.0f - u * u * u;
+}
+
+void open_confirm()
+{
+    g_confirm = true;
+    g_confirm_frame = ImGui::GetFrameCount();
+}
+
+/* A row's place: hit-tested for the pointer, which moves the cursor to it.
+ * Returns whether it is the highlighted row; `*click`: clicked this frame. */
+bool row_begin(const char* id, float h, ImVec2* p, float* w, bool* click)
+{
+    const int i = g_row++;
+    *p = ImGui::GetCursorScreenPos();
+    *w = ImGui::GetContentRegionAvail().x;
+    *click = ImGui::InvisibleButton(id, ImVec2(*w, h)) && !g_confirm;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!g_confirm && ImGui::IsItemHovered() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || *click))
+        g_sel = i;
+    return i == g_sel;
+}
+
+/* One line of the main list: big text, a line under it. */
+bool home_item(const char* id, const char* label, const char* sub)
+{
+    const float fs = ImGui::GetFontSize(), big = fs * 1.75f;
+    const float h = big * 1.25f + (sub ? fs * 1.35f : 0.0f);
+    ImVec2 p; float w; bool click;
+    const bool hot = row_begin(id, h, &p, &w, &click);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hot) highlight(dl, p, ImVec2(p.x + w, p.y + h - fs * 0.25f));
+    dl->AddText((ImFont*)rsx_ui_title_font(), big, ImVec2(p.x + fs * 0.85f, p.y),
+                hot ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 210, 196, 215), label);
+    if (sub)
+        dl->AddText(ImVec2(p.x + fs * 0.9f, p.y + big * 1.12f),
+                    hot ? IM_COL32(255, 200, 140, 255) : IM_COL32(190, 178, 160, 200), sub);
+    return click || (hot && g_keys.ok);
+}
+
+/* A settings row: the label left, the value right, between arrows on the
+ * highlighted row. Left/Right step it, Cross or a click steps it on.
+ * `restart`: the value differs from this run's and applies after a restart.
+ * Returns -1, 0 or +1. */
+int option_row(const char* id, const char* label, const char* value, bool enabled, bool restart)
+{
+    const float fs = ImGui::GetFontSize(), h = fs * 2.2f;
+    ImVec2 p; float w; bool click;
+    const bool hot = row_begin(id, h, &p, &w, &click);
+    int step = 0;
+    if (enabled) {
+        if (click || (hot && (g_keys.ok || g_keys.right))) step = 1;
+        else if (hot && g_keys.left) step = -1;
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hot) highlight(dl, p, ImVec2(p.x + w, p.y + h));
+    ImFont* f = ImGui::GetFont();
+    const float lsz = fs * 1.12f, cy = p.y + h * 0.5f;
+    const ImU32 dim = IM_COL32(150, 140, 130, 150);
+    const ImU32 lc = !enabled ? dim : hot ? IM_COL32(255, 255, 255, 255) : IM_COL32(222, 212, 198, 225);
+    const ImVec2 ls = f->CalcTextSizeA(lsz, FLT_MAX, 0.0f, label);
+    dl->AddText(f, lsz, ImVec2(p.x + fs * 0.85f, cy - ls.y * 0.5f), lc, label);
+    const ImVec2 vs = f->CalcTextSizeA(lsz, FLT_MAX, 0.0f, value);
+    const float ar = fs * 0.32f, right = p.x + w - fs * 0.8f;
+    const ImU32 vc = !enabled ? dim : restart ? IM_COL32(255, 196, 110, 255) : lc;
+    const float vx = right - ar * 2.2f - vs.x;
+    dl->AddText(f, lsz, ImVec2(vx, cy - vs.y * 0.5f), vc, value);
+    if (hot && enabled) {
+        const float lx = vx - ar * 2.2f;
+        dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + ar, cy - ar), ImVec2(lx + ar, cy + ar), k_accent);
+        dl->AddTriangleFilled(ImVec2(right, cy), ImVec2(right - ar, cy - ar), ImVec2(right - ar, cy + ar), k_accent);
+    }
+    if (restart) dl->AddCircleFilled(ImVec2(p.x + fs * 0.5f, cy), fs * 0.13f, IM_COL32(255, 196, 110, 255), 12);
+    return step;
+}
+
+void settings_rows(port_settings& s)
+{
+    const unsigned pin = port_settings_pinned();
+    static const char* const k_res[] = { "720p", "1440p", "4K" };
+    if (int st = option_row("##res", "Resolution", k_res[(s.scale - 1) % 3], !(pin & PORT_PIN_SCALE),
+                            s.scale != g_boot.scale)) {
+        s.scale = (s.scale - 1 + st + 3) % 3 + 1; save();
+    }
+    if (option_row("##fps", "Frame rate", s.fps == 60 ? "60 fps" : "30 fps", !(pin & PORT_PIN_FPS),
+                   s.fps != g_boot.fps)) {
+        s.fps = s.fps == 60 ? 30 : 60; save();
+    }
+    if (option_row("##up", "Upscaling (" PORT_UPSCALER_NAME ")", s.upscaler ? "On" : "Off",
+                   !(pin & PORT_PIN_UPSCALER), false)) {
+        s.upscaler = !s.upscaler;
+        rsx_backend_set_upscaler(s.upscaler, s.fsr_sharpness);
+        save();
+    }
+    if (s.upscaler) {
+        char v[16];
+        snprintf(v, sizeof v, "%.0f%%", s.fsr_sharpness * 100.0f);
+        if (int st = option_row("##sharp", "Sharpness", v, true, false)) {
+            int k = (int)lroundf(s.fsr_sharpness * 10.0f) + st;
+            k = k > 10 ? 0 : k < 0 ? 10 : k;
+            s.fsr_sharpness = (float)k / 10.0f;
+            rsx_backend_set_upscaler(1, s.fsr_sharpness);
+            save();
+        }
+    }
+    { const bool on = rsx_ui_fullscreen() != 0;
+      if (option_row("##full", "Full screen", on ? "On" : "Off", !(pin & PORT_PIN_FULLSCREEN), false)) {
+          s.fullscreen = !on; rsx_ui_set_fullscreen(!on); save();
+      } }
+    if (option_row("##shake", "Camera shake", s.camera_shake ? "On" : "Off", !(pin & PORT_PIN_CAMERA_SHAKE),
+                   s.camera_shake != g_boot.camera_shake)) {
+        s.camera_shake = !s.camera_shake; save();
+    }
+    static const char* const k_hud[] = { "Off", "Detailed", "Compact" };
+    if (int st = option_row("##hud", "Performance HUD", k_hud[s.fps_counter % 3], true, false))
+        set_fps_counter((s.fps_counter + st + 3) % 3);
+    if (option_row("##startscr", "Start screen", s.skip_start ? "Skip" : "Show", !(pin & PORT_PIN_SKIP_START), false)) {
+        s.skip_start = !s.skip_start; save();
+    }
+    const std::string note = restart_note(s);
+    if (!note.empty()) {
+        ImGui::Dummy(ImVec2(1, ImGui::GetFontSize() * 0.4f));
+        if (home_item("##restart", "RESTART NOW", ("Applies the new " + note).c_str())) {
+            if (s.backup_on_play) pui::backup_saves("restart");
+            restart_now("PS3_SKIP_START=1");
+        }
+    }
+}
+
+/* "Quit the game?": Cross quits, Circle stays. Quits as the PS3's own Quit
+ * Game does: the game is asked to exit and gets a moment to finish, never
+ * in the middle of writing a save (ps3_host_quit, cellSysutil.c). */
+void draw_confirm(const ImVec2& d, float fs)
+{
+    const ImVec2 sz(std::min(fs * 24.0f, d.x * 0.9f), fs * 9.5f);
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(d, ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    ImGui::Begin("##confirm", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), d, IM_COL32(0, 0, 0, 120));
+    const ImVec2 a((d.x - sz.x) * 0.5f, (d.y - sz.y) * 0.5f), b(a.x + sz.x, a.y + sz.y);
+    dl->AddRectFilled(a, b, IM_COL32(14, 12, 14, 248), fs * 0.5f);
+    dl->AddRectFilled(a, ImVec2(b.x, a.y + fs * 0.2f), k_accent, fs * 0.5f, ImDrawFlags_RoundCornersTop);
+    ImFont* tf = (ImFont*)rsx_ui_title_font();
+    const float pad = fs * 1.6f;
+    dl->AddText(tf, fs * 1.9f, ImVec2(a.x + pad, a.y + fs * 1.1f), IM_COL32(255, 255, 255, 255),
+                g_quitting ? "QUITTING..." : "QUIT THE GAME?");
+    if (!g_quitting) {
+        dl->AddText(ImVec2(a.x + pad, a.y + fs * 3.7f), IM_COL32(200, 190, 176, 230),
+                    "Progress since the game last saved is lost.");
+        /* the two answers, as the pad's buttons; the pointer can click them */
+        const float h = fs * 1.6f;
+        float x = a.x + pad;
+        const float y = b.y - pad - h;
+        bool yes = false, no = false;
+        auto answer = [&](PadIcon k, const char* label, const char* id) {
+            const float lw = ImGui::CalcTextSize(label).x;
+            const float w = h + fs * 0.5f + lw;
+            ImGui::SetCursorScreenPos(ImVec2(x - fs * 0.4f, y - fs * 0.3f));
+            const bool hit = ImGui::InvisibleButton(id, ImVec2(w + fs * 0.8f, h + fs * 0.6f));
+            if (ImGui::IsItemHovered())
+                dl->AddRectFilled(ImVec2(x - fs * 0.4f, y - fs * 0.3f), ImVec2(x + w + fs * 0.4f, y + h + fs * 0.3f),
+                                  IM_COL32(255, 158, 51, 60), fs * 0.3f);
+            icon_draw(dl, ImVec2(x, y), h, k);
+            dl->AddText(ImVec2(x + h + fs * 0.5f, y + (h - fs) * 0.5f), IM_COL32(245, 238, 228, 255), label);
+            x += w + fs * 2.0f;
+            return hit;
+        };
+        yes = answer(ICON_CROSS, "Quit", "##yes");
+        no = answer(ICON_CIRCLE, "Cancel", "##no");
+        if (ImGui::GetFrameCount() > g_confirm_frame) {
+            yes = yes || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+                  ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+            no = no || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+        }
+        if (yes) {
+            g_quitting = true;
+            ps3_host_quit("Quit game in the menu");
+        } else if (no) {
+            g_confirm = false;
+            g_sel = 2;
+        }
+    }
+    ImGui::End();
+}
+
+void draw_menu()
+{
+    port_settings& s = *port_settings_get();
+    ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 d = io.DisplaySize;
+    const float fs = ImGui::GetFontSize();
+
+    /* Each opening starts on Resume. */
+    static unsigned opens = 0;
+    const bool opened = rsx_ui_menu_opens() != opens;
+    if (opened) {
+        opens = rsx_ui_menu_opens();
+        g_level = MENU_MAIN; g_sel = 0; g_rows = 3; g_confirm = false;
+        g_open_t = ImGui::GetTime();
+    }
+    const float t = ease_out((float)((ImGui::GetTime() - g_open_t) / 0.22));
+
+    /* This frame's presses: Up/Down move the cursor (wrapping), the rest go
+     * to the row under it. */
+    g_keys = ListKeys{};
+    MenuLevel go = g_level;
+    if (!g_confirm && !opened) {
+        const bool up = pressed_any({ ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow }, true);
+        const bool down = pressed_any({ ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow }, true);
+        if (up) g_sel = (g_sel + g_rows - 1) % g_rows;
+        if (down) g_sel = (g_sel + 1) % g_rows;
+        g_keys.ok = pressed_any({ ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space }, false);
+        g_keys.left = pressed_any({ ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow }, true);
+        g_keys.right = pressed_any({ ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow }, true);
+        const bool back = pressed_any({ ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace }, false);
+        if (back && g_level == MENU_SETTINGS) { go = MENU_MAIN; g_keys = ListKeys{}; }
+        else if (back) { rsx_ui_set_menu_open(0); return; }
+        if (g_level == MENU_MAIN && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) {
+            open_confirm(); g_keys = ListKeys{};
+        }
+    }
+
+    /* the race dimmed; the panel, its soft edge and an accent line */
+    const float pw = std::min(std::max(fs * 25.0f, d.x * 0.30f), d.x * 0.94f);
+    const float x0 = -pw * (1.0f - t);
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilled(ImVec2(0, 0), d, IM_COL32(4, 4, 8, (int)(140 * t)));
+    bg->AddRectFilled(ImVec2(x0, 0), ImVec2(x0 + pw, d.y), IM_COL32(11, 10, 12, 240));
+    bg->AddRectFilledMultiColor(ImVec2(x0 + pw, 0), ImVec2(x0 + pw + fs * 5.0f, d.y), IM_COL32(11, 10, 12, 150),
+                                IM_COL32(11, 10, 12, 0), IM_COL32(11, 10, 12, 0), IM_COL32(11, 10, 12, 150));
+    bg->AddRectFilled(ImVec2(x0 + pw - 2.0f, 0), ImVec2(x0 + pw, d.y), IM_COL32(255, 158, 51, 150));
+
+    /* the title, and what this run is */
+    ImFont* tf = (ImFont*)rsx_ui_title_font();
+    const float pad = fs * 2.0f;
+    ImVec2 tp(x0 + pad, std::max(d.y * 0.07f, fs * 1.5f));
+    bg->AddText(tf, fs * 2.7f, tp, IM_COL32(255, 255, 255, 255), "MotorStorm");
+    tp.y += fs * 2.55f;
+    bg->AddText(tf, fs * 1.45f, tp, k_accent, "PACIFIC RIFT");
+    tp.y += fs * 2.1f;
+    { static const char* const k_res[] = { "720p", "1440p", "4K", "4K+" };
+      char st[96];
+      snprintf(st, sizeof st, "%s  \xC2\xB7  %d fps mode  \xC2\xB7  %.0f fps now",
+               k_res[(g_boot_scale - 1) % 4], g_boot_fps, g_fps);
+      bg->AddText(tp, IM_COL32(175, 165, 150, 220), st); }
+    const float top = tp.y + fs * 2.4f;
+    if (g_level == MENU_SETTINGS)
+        bg->AddText(tf, fs * 1.3f, ImVec2(x0 + pad, top - fs * 0.2f), IM_COL32(220, 210, 196, 230), "SETTINGS");
+    const float list_top = g_level == MENU_SETTINGS ? top + fs * 1.9f : top;
+
+    /* the list */
+    ImGui::SetNextWindowPos(ImVec2(x0 + pad - fs * 0.9f, list_top), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(pw - pad * 2.0f + fs * 1.8f, d.y - list_top - fs * 3.6f), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, fs * 0.15f));
+    ImGui::Begin("##home", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    g_row = 0;
+    if (g_level == MENU_MAIN) {
+        if (home_item("##resume", "RESUME", nullptr)) rsx_ui_set_menu_open(0);
+        if (home_item("##settings", "SETTINGS", "Picture, frame rate, HUD")) { go = MENU_SETTINGS; g_keys = ListKeys{}; }
+        if (home_item("##quit", "QUIT GAME", "Back to the desktop")) open_confirm();
+    } else {
+        settings_rows(s);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    g_rows = g_row > 0 ? g_row : 1;
+    if (g_sel >= g_rows) g_sel = g_rows - 1;
+    if (go != g_level) {            /* into the settings on their first row; back on Settings */
+        g_sel = go == MENU_SETTINGS ? 0 : 1;
+        g_level = go;
+    }
+
+    /* the pad's controls, at the panel's foot */
+    { const float h = fs * 1.3f;
+      const ImVec2 p(x0 + pad, d.y - fs * 2.4f);
+      if (g_level == MENU_MAIN)
+          hint_bar(bg, p, h, { { ICON_CROSS, "Select" }, { ICON_CIRCLE, "Resume" }, { ICON_TRIANGLE, "Quit" } });
+      else
+          hint_bar(bg, p, h, { { ICON_DPAD, "Change" }, { ICON_CROSS, "Next" }, { ICON_CIRCLE, "Back" } }); }
+
+    if (g_confirm) draw_confirm(d, fs);
 }
 
 /* ---- performance HUD ------------------------------------------------------
@@ -1079,6 +1324,10 @@ void draw(void*)
         g_fps = (double)(f - g_fps_frames) / g_fps_t;
         g_fps_frames = f; g_fps_t = 0.0;
     }
+    /* Triangle is ImGui's gamepad "input" key, which also activates the item
+     * under the pad: in the menu it pressed Resume as it opened Quit game.
+     * Owned here, nav leaves it alone; the menus read it themselves. */
+    ImGui::SetKeyOwner(ImGuiKey_GamepadFaceUp, ImGui::GetID("##triangle"));
     if (g_start) { draw_start(); return; }
     if (port_settings_get()->fps_counter) draw_fps();
     if (rsx_ui_menu_open()) draw_menu();

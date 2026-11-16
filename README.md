@@ -243,17 +243,25 @@ in the window).
 
 | Key | Action |
 |---|---|
-| **F1**, the pad's **Home** button (PS, Xbox, Guide), or Select+Start held half a second | The settings in game, with **Quit game** (Escape or Circle/B closes them); the game sees a neutral pad while they are open |
+| **F1**, the pad's **Home** button (PS, Xbox, Guide), or **Select+Start** together | The in-game menu, and closes it again: Resume, Settings, Quit game. The game sees a neutral pad while it is open |
 | **F10** | Performance HUD: detailed, compact, off |
 | **F11** or **Alt+Enter** (macOS: **Option+Return**, or the green button) | Full screen and back |
 
 Both the start screen and the menu are made for a controller, with the PS3's
 button icons shown on screen: D-pad or left stick to move, ✕ to select, ○ to
-go back or close, L1/R1 to switch tabs, △ for *Quit game* in game, and the
-PS / Home button to open or close the menu. Every connected pad works, and so
-do the keyboard (arrows, Enter, Escape) and the mouse.
+go back, L1/R1 to switch the start screen's tabs. Every connected pad works,
+and so do the keyboard (arrows, Enter, Escape) and the mouse.
 
-The settings, on the start screen and in game (F1):
+The in-game menu follows the PS3's home menu (as RPCS3 draws it and the
+[Gran Turismo 6 PC](https://github.com/Mabec-games/Gran-Turismo-6-PC)
+launcher themes it): the race dims and a panel slides in with **Resume**,
+**Settings** and **Quit game**. Quitting is PS, △, ✕; ○ resumes. Its settings
+are the ones worth changing in a race, each a row that ←/→ changes:
+resolution, frame rate, upscaling and sharpness, full screen, camera shake,
+the performance HUD and whether the start screen shows. A changed row that
+needs a restart is marked, and *Restart now* appears under the list.
+
+The start screen's pages:
 
 | Page | What is there |
 |---|---|
@@ -267,8 +275,8 @@ The settings, on the start screen and in game (F1):
 Every change is saved to `user/settings.ini` at once. The upscaler and its
 sharpness apply immediately. What is read at start (resolution, frame rate,
 picture shape, camera shake, catch-up, folders) applies when Play is pressed on
-the start screen, which starts the process again with it; in game the page
-offers *Restart now*. Save backups go to `user/backups/`.
+the start screen, which starts the process again with it; in game the
+settings offer *Restart now*. Save backups go to `user/backups/`.
 
 The menus use the game's own menu font once the game has unpacked it on its
 first run (`disc/framdcn.ttf`), and a system sans (Inter, Noto Sans, DejaVu or

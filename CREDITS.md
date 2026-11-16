@@ -11,6 +11,11 @@
   idea and layout of the start screen and settings pages -- Play backing up
   the saves first, the Saves screen, and the screen that finds and checks the
   game's files. No RACiT code is part of this project.
+- **[Gran Turismo 6 PC](https://github.com/Mabec-games/Gran-Turismo-6-PC)**
+  and **[RPCS3](https://rpcs3.net)**'s home menu: the look and shape of the
+  in-game menu -- the dimmed game, the panel sliding in from the left with
+  Resume / Settings / Quit, the pulsing highlight. No code of either is part
+  of this project.
 - **[RPCS3](https://rpcs3.net)** (GPL-2.0): used to decrypt the executable and
   to install the PS3 firmware whose `dev_flash` the port reads. No RPCS3 code
   is part of this project.
