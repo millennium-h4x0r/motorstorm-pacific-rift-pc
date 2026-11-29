@@ -125,6 +125,27 @@ Technical notes: [docs/NOTES.md](docs/NOTES.md).
 - 64 GB of RAM builds comfortably with the default job count (one per
   performance core); lower `JOBS` on a smaller machine.
 
+## Installing from the release download (Quiver)
+
+The [release](https://github.com/millennium-h4x0r/motorstorm-pacific-rift-pc/releases/latest)
+download, `motorstorm-pacific-rift-pc-linux-x86_64.tar.gz`, is what
+[Quiver](https://quiverlauncher.com) installs. It holds no game code: it is
+this repository plus `motorstorm-pacific-rift.sh`, which on the first start
+opens a terminal window and walks through the steps below by itself:
+
+1. asks for an install folder (the build, saves and settings live there, so
+   an update of the download keeps them);
+2. checks the Linux packages listed above and offers to `apt install` the missing ones;
+3. asks for your dump (the folder holding `PS3_GAME`) and your decrypted
+   `EBOOT.elf`, and checks its hash;
+4. checks for the firmware installed in RPCS3;
+5. runs `scripts/setup.sh`, `scripts/lift.sh` and `scripts/build.sh` in the
+   install folder (most of an hour; the log is `work/runs/install-*.log`).
+
+Later starts go straight to the game. A new download is copied over the
+install and built again. `motorstorm-pacific-rift.sh --setup` runs the set-up
+again, `--where` prints the install folder.
+
 ## Setup
 
 The steps are the same on Linux and macOS; where they differ it is said in
