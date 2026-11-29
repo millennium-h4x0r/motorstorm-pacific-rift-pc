@@ -22,6 +22,16 @@ if [ "$got" != "$EXPECT" ]; then
 fi
 
 name=$(basename "$ELF"); name="${name%.*}"
+# The PPU lift on several processes (ppu_lifter.py --jobs: the same output,
+# byte for byte, as one process): up to 16, no more than the CPU threads or
+# 1.5 GB of the free memory each. PORT_LIFT_JOBS=<n> overrides (1: serial).
+if [ -z "${PORT_LIFT_JOBS:-}" ]; then
+    avail_mb=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 0)
+    PORT_LIFT_JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+    [ "$PORT_LIFT_JOBS" -gt 16 ] && PORT_LIFT_JOBS=16
+    if [ "${avail_mb:-0}" -gt 0 ] && [ $(( avail_mb / 1536 )) -lt "$PORT_LIFT_JOBS" ]; then PORT_LIFT_JOBS=$(( avail_mb / 1536 )); fi
+    [ "$PORT_LIFT_JOBS" -lt 1 ] && PORT_LIFT_JOBS=1
+fi
 rm -rf "$ROOT/work/src/recomp"
 mkdir -p "$ROOT/work/out" "$ROOT/work/src"
 "$PY" "$DIR/tools/ppu_loader.py" "$ELF" -o "$ROOT/work/out"
@@ -29,7 +39,7 @@ mkdir -p "$ROOT/work/out" "$ROOT/work/src"
 "$PY" "$DIR/tools/ppu_lifter.py" "$ELF" \
     --functions "$ROOT/work/out/$name.functions.json" \
     --hle-stubs "$ROOT/work/out/$name.imports.json" \
-    --code-end 0xcc0ddc --chunks 48 --output "$ROOT/work/src/recomp"
+    --code-end 0xcc0ddc --chunks 48 --jobs "$PORT_LIFT_JOBS" --output "$ROOT/work/src/recomp"
 # The port's hooks into the game's own code (work/tools/patch_lift.py).
 "$PY" "$ROOT/work/tools/patch_lift.py" "$ROOT/work/src/recomp"
 "$ROOT/work/tools/lift_spu.sh" "$ELF"

@@ -142,7 +142,7 @@ controller, the keyboard or the mouse (`bin/`, built from
    `EBOOT.elf`, and checks its hash;
 4. checks for the firmware installed in RPCS3;
 5. runs `scripts/setup.sh`, `scripts/lift.sh` and `scripts/build.sh` in the
-   install folder (most of an hour; the log is `work/runs/install-*.log`).
+   install folder (about 15 minutes on a fast 16-core PC; the log is `work/runs/install-*.log`).
 
 Without a desktop (or with `NO_GUI=1`) the same steps run in a terminal.
 Later starts go straight to the game. A new download is copied over the
