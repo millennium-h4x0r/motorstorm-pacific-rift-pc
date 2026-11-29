@@ -131,7 +131,9 @@ The [release](https://github.com/millennium-h4x0r/motorstorm-pacific-rift-pc/rel
 download, `motorstorm-pacific-rift-pc-linux-x86_64.tar.gz`, is what
 [Quiver](https://quiverlauncher.com) installs. It holds no game code: it is
 this repository plus `motorstorm-pacific-rift.sh`, which on the first start
-opens a terminal window and walks through the steps below by itself:
+opens a set-up window, in the style of the game's own menu and driven by a
+controller, the keyboard or the mouse (`bin/`, built from
+`work/setup/setup.cpp`; it holds no game code), which walks through:
 
 1. asks for an install folder (the build, saves and settings live there, so
    an update of the download keeps them);
@@ -142,6 +144,7 @@ opens a terminal window and walks through the steps below by itself:
 5. runs `scripts/setup.sh`, `scripts/lift.sh` and `scripts/build.sh` in the
    install folder (most of an hour; the log is `work/runs/install-*.log`).
 
+Without a desktop (or with `NO_GUI=1`) the same steps run in a terminal.
 Later starts go straight to the game. A new download is copied over the
 install and built again. `motorstorm-pacific-rift.sh --setup` runs the set-up
 again, `--where` prints the install folder.

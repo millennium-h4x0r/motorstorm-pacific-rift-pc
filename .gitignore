@@ -18,6 +18,7 @@
 !/work/tools/
 !/work/tests/
 !/work/patches/
+!/work/setup/
 /work/port/build*/
 /work/port/spu/
 

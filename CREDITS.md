@@ -22,6 +22,9 @@
 - **[AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)**
   (MIT): `ffx_a.h` and `ffx_fsr1.h`, unchanged, in the toolkit patch
   (`libs/video/vulkan/fsr1/`, with AMD's license).
+- **[Inter](https://rsms.me/inter/)**, by The Inter Project Authors (SIL Open
+  Font License 1.1): the set-up window's typeface. Subsets of two faces are in
+  `work/port/assets/fonts/`, with the license.
 - **[Dear ImGui](https://github.com/ocornut/imgui)** (MIT), v1.91.5, cloned by
   `scripts/setup.sh`: the start screen, the in-game menu and performance HUD.
 - **[libpng](http://www.libpng.org)** (libpng license), optional: the start
