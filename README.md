@@ -77,7 +77,11 @@ Technical notes: [docs/NOTES.md](docs/NOTES.md).
 **Game files** (details: [docs/REQUIRED_FILES.md](docs/REQUIRED_FILES.md)):
 
 - Your own dump of **MotorStorm: Pacific Rift, BCES-00129 (Europe), version
-  01.00**: the whole `PS3_GAME/` folder.
+  01.00**: the whole `PS3_GAME/` folder, as plain files. A disc dumped
+  with [PS3 Disc Dumper](https://github.com/13xforever/ps3-disc-dumper) is
+  already in that form. A disc *image* (`.iso`, as Redump keeps them) is
+  encrypted: decrypt it first (for example with ps3dec and the disc's key),
+  then copy `PS3_GAME/` out of it.
 - Its `EBOOT.BIN` decrypted to `EBOOT.elf`, for example with RPCS3
   (*Utilities → Decrypt PS3 Binaries*). `scripts/lift.sh` checks its SHA-256;
   other regions and versions are not supported (the port patches the game at
@@ -101,6 +105,22 @@ Technical notes: [docs/NOTES.md](docs/NOTES.md).
   ```sh
   sudo apt install git rsync cmake ninja-build clang python3 python3-venv \
       libsdl2-dev libvulkan-dev glslang-dev glslang-tools spirv-tools libpng-dev
+  ```
+
+  On Arch, CachyOS or Manjaro (`vulkan-headers` is separate from the
+  driver's Vulkan loader there):
+
+  ```sh
+  sudo pacman -S --needed git rsync base-devel cmake ninja clang python pkgconf \
+      sdl2 vulkan-headers vulkan-icd-loader glslang spirv-tools libpng
+  ```
+
+  On Fedora:
+
+  ```sh
+  sudo dnf install git rsync gcc-c++ make cmake ninja-build clang python3 \
+      pkgconf-pkg-config SDL2-devel vulkan-headers vulkan-loader-devel \
+      glslang glslang-devel spirv-tools libpng-devel
   ```
 
   libpng is optional: it draws the start screen over the game's own
@@ -137,7 +157,8 @@ controller, the keyboard or the mouse (`bin/`, built from
 
 1. asks for an install folder (the build, saves and settings live there, so
    an update of the download keeps them);
-2. checks the Linux packages listed above and offers to `apt install` the missing ones;
+2. checks the Linux packages listed above (the Vulkan headers by compiling
+   against them) and offers to install the missing ones with apt, pacman or dnf;
 3. asks for your dump (the folder holding `PS3_GAME`) and your decrypted
    `EBOOT.elf`, and checks its hash;
 4. checks for the firmware installed in RPCS3;
